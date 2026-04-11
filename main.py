@@ -18,12 +18,12 @@ PPIO_API_KEY = os.getenv("PPIO_API_KEY")
 PPIO_BASE_URL = os.getenv("PPIO_BASE_URL", "https://api.ppinfra.com/v3/openai")
 PPIO_MODEL_NAME = os.getenv("PPIO_MODEL_NAME", "qwen/qwen3.5-397b-a17b")
 
-QWEATHER_KEY = os.getenv("QWEATHER_KEY")
-AMAP_KEY = os.getenv("AMAP_KEY")
-
-if not all([PPIO_API_KEY, QWEATHER_KEY, AMAP_KEY]):
-    print("❌ 错误：请检查 .env 文件")
+if not PPIO_API_KEY:
+    print("❌ 错误：请检查 .env 文件中的 PPIO_API_KEY")
     sys.exit(1)
+
+# L1 网关统一入口地址
+GATEWAY_URL = "http://127.0.0.1:8000/api/v1"
 
 print(f"✅ 正在连接到 PPIO 模型: {PPIO_MODEL_NAME} ...")
 
@@ -35,102 +35,75 @@ llm = ChatOpenAI(
 )
 
 # ==========================================
-# 1. L1 层：真实 API 接入 (最终稳定版)
+# 1. 经过适配器封装的工具集 (连接 L1 网关)
 # ==========================================
 
 @tool
-def get_real_weather(location: str) -> str:
-    """
-    查询指定城市的实时天气。
-    参数 location: 城市名称，例如 '北京', '上海'
-    """
-    print(f"🔧 [L1] 正在连接和风天气 API 查询 {location}...")
-    
-    # 第一步：先获取城市 ID
-    city_url = f"https://devapi.qweather.com/v2/city/lookup?location={location}&key={QWEATHER_KEY}"
+def get_weather(location: str) -> str:
+    """查询指定城市的实时天气和气象预警。"""
+    print(f"📡 [Agent -> L1] 请求天气数据: {location}")
     try:
-        # 1. 查城市 ID
-        city_resp = requests.get(city_url, timeout=5).json()
-        
-        if city_resp['code'] != '200':
-            return f"天气查询失败：找不到城市 {location}"
-            
-        city_id = city_resp['location'][0]['id']
-        
-        # 2. 用 ID 查天气
-        weather_url = f"https://devapi.qweather.com/v7/weather/now?location={city_id}&key={QWEATHER_KEY}"
-        weather_resp = requests.get(weather_url, timeout=5)
-        
-        # 特殊处理：如果返回的内容是空的，说明触发了频率限制
-        if not weather_resp.text:
-             return "天气查询失败：API 请求过于频繁（触发频率限制），请稍后再试。"
-
-        data = weather_resp.json()
-        
-        if data['code'] == '200':
-            now = data['now']
-            return f"城市：{location}，天气：{now['text']}，温度：{now['temp']}°C，风向：{now['windDir']}，风力：{now['windScale']}级。"
-        else:
-            return f"天气数据获取失败：{data.get('msg', '未知错误')}"
-            
+        response = requests.get(f"{GATEWAY_URL}/env/weather", params={"location": location}, timeout=5)
+        return str(response.json().get("data", "未获取到有效天气数据"))
     except Exception as e:
-        return f"天气查询接口出错：{str(e)}"
+        return f"天气接口访问失败: {str(e)}"
 
 @tool
-def get_real_traffic(origin: str, destination: str) -> str:
-    """
-    查询从出发地到目的地的驾车耗时。
-    """
-    # 修复：使用更标准的行政区划地名 "北京市朝阳区政府"，确保高德能识别
-    if "SUB-101" in destination or "变电站" in destination:
-        destination = "北京市朝阳区政府"
-        print(f"🔧 [L1] 自动修正目的地为具体地标: {destination}")
-
-    print(f"🔧 [L1] 正在连接高德地图 API 规划路线...")
-    
-    url = "https://restapi.amap.com/v3/direction/driving"
-    params = {
-        "key": AMAP_KEY,
-        "origin": origin,
-        "destination": destination,
-        "strategy": 0
-    }
-    
+def get_traffic(origin: str, destination: str) -> str:
+    """查询出发地到目的地的驾车距离、耗时及实时路况。"""
+    print(f"📡 [Agent -> L1] 请求交通数据: {origin} -> {destination}")
     try:
-        response = requests.get(url, params=params, timeout=5)
-        data = response.json()
-        
-        if data['status'] == '1' and data['info'] == 'OK':
-            if data.get('route') and data['route'].get('paths'):
-                path = data['route']['paths'][0]
-                distance = int(path['distance']) / 1000 
-                duration = int(path['duration']) / 60  
-                
-                traffic_status = "畅通"
-                if duration > 60: traffic_status = "拥堵"
-                
-                return f"路线：{origin} 到 {destination}。距离：{distance:.1f}公里，预计耗时：{duration:.0f}分钟。路况：{traffic_status}。"
-            else:
-                return "无法规划路线，请检查地点名称。"
-        else:
-            return f"高德API错误：{data.get('info', '未知错误')}"
-            
+        response = requests.get(f"{GATEWAY_URL}/env/traffic", params={"origin": origin, "destination": destination}, timeout=5)
+        return str(response.json().get("data", "未获取到有效路况数据"))
     except Exception as e:
-        return f"交通查询接口出错：{str(e)}"
+        return f"交通接口访问失败: {str(e)}"
 
 @tool
-def get_substation_sensor(sub_id: str) -> str:
-    """查询变电站传感器的实时数据"""
-    print(f"🔧 [L1] 正在查询内部传感器接口: {sub_id}...")
-    if "101" in sub_id:
-        return "告警！检测到变压器温度过高 (95°C)，且电流波动剧烈。"
-    return "设备运行正常。"
+def get_substation_analysis(sub_id: str) -> str:
+    """
+    通过 L1 网关综合研判变电站状态。
+    包含：传感器告警、拓扑辨识结果、故障定位预测。
+    """
+    print(f"📡 [Agent -> L1] 请求变电站综合研判: {sub_id}")
+    try:
+        # 并发/连续调用网关的多个算法接口
+        sensor_data = requests.get(f"{GATEWAY_URL}/grid/sensor", params={"substation_id": sub_id}).json()
+        topo_data = requests.get(f"{GATEWAY_URL}/grid/topology", params={"substation_id": sub_id}).json()
+        fault_data = requests.get(f"{GATEWAY_URL}/grid/fault-location", params={"substation_id": sub_id}).json()
+        
+        combined_info = {
+            "实时告警": sensor_data.get("data"),
+            "拓扑状态": topo_data.get("data"),
+            "精准定位": fault_data.get("data")
+        }
+        return str(combined_info)
+    except Exception as e:
+        return f"电力算法接口访问失败: {str(e)}"
 
-tools = [get_real_weather, get_real_traffic, get_substation_sensor]
+@tool
+def get_system_risk_and_plan() -> str:
+    """获取当前全网的风险感知评估以及系统自动生成的初步调度方案。"""
+    print(f"📡 [Agent -> L1] 请求全网风险评估与调度预案")
+    try:
+        risk_data = requests.get(f"{GATEWAY_URL}/grid/risk").json()
+        plan_data = requests.get(f"{GATEWAY_URL}/grid/dispatch-plan").json()
+        renewable_data = requests.get(f"{GATEWAY_URL}/env/renewable").json()
+
+        combined_report = {
+            "全网风险等级": risk_data.get("data"),
+            "建议调度方案": plan_data.get("data"),
+            "新能源出力参考": renewable_data.get("data")
+        }
+        return str(combined_report)
+    except Exception as e:
+        return f"系统决策接口访问失败: {str(e)}"
+
+# 将工具注入 LLM
+tools = [get_weather, get_traffic, get_substation_analysis, get_system_risk_and_plan]
 llm_with_tools = llm.bind_tools(tools)
 
 # ==========================================
-# 2. L2 层：Agent 逻辑
+# 2. L2 层：Agent 决策逻辑 (保持原有逻辑)
 # ==========================================
 
 def run_agent(user_input: str):
@@ -139,11 +112,12 @@ def run_agent(user_input: str):
 
     messages = [HumanMessage(content=user_input)]
 
+    # 第一次推理
     ai_msg = llm_with_tools.invoke(messages)
     messages.append(ai_msg)
 
     if ai_msg.tool_calls:
-        print(f"🧠 AI 思考: 我需要调用工具。")
+        print(f"🧠 AI 思考: 我需要调用网关获取 L1 层感知数据...")
         
         for tool_call in ai_msg.tool_calls:
             target_tool = None
@@ -156,13 +130,14 @@ def run_agent(user_input: str):
                 print(f"🛠️  AI 决定调用: {tool_call['name']}")
                 print(f"📝 参数: {tool_call['args']}")
 
+                # 执行工具调用 (实际发起 HTTP 请求到 FastAPI)
                 tool_output = target_tool.invoke(tool_call["args"])
                 
                 tool_msg = ToolMessage(content=str(tool_output), tool_call_id=tool_call["id"])
-                print(f"✅ 真实数据返回: {tool_output}")
+                print(f"✅ 网关返回数据预览: {str(tool_output)[:100]}...")
                 messages.append(tool_msg)
 
-        print("🤖 正在生成最终报告...")
+        print("🤖 正在整合多源信息生成最终决策报告...")
         final_response = llm_with_tools.invoke(messages)
         print(f"\n💡 最终回复:\n{final_response.content}")
     else:
@@ -173,4 +148,10 @@ def run_agent(user_input: str):
 # ==========================================
 
 if __name__ == "__main__":
-    run_agent("我是抢修队，现在在**北京站**。变电站 **SUB-101** 报警了，请帮我查一下故障详情，并告诉我现在的天气适不适合出去？去那里的路况怎么样？")
+    # 测试指令：触发多工具链式调用
+    test_query = (
+        "我是抢修队，现在在北京站。变电站 SUB-101 报警了，"
+        "请帮我查一下故障详情（包含拓扑和定位），并告诉我现在的天气和过去的路况。"
+        "最后请给出系统评估的风险和调度建议。"
+    )
+    run_agent(test_query)
