@@ -24,6 +24,7 @@ app = FastAPI(
 @app.get("/api/v1/env/weather", response_model=StandardResponse)
 def api_weather(location: str):
     raw = get_weather_data(location)
+    print(raw)
     return StandardResponse(
         status=raw.get("status", "error"),
         code=200,
