@@ -3,14 +3,18 @@ from fastapi import FastAPI
 import uvicorn
 
 # 导入适配器函数
-from adapters.env_api import get_weather_data, get_traffic_data, get_renewable_energy_data
+from adapters.env_api import get_weather_data, get_traffic_data
 from adapters.grid_algo import (
     get_sensor_alarm, run_topology_identification, 
-    run_fault_location, get_risk_assessment, generate_dispatch_plan
+    run_fault_location, get_risk_assessment, generate_dispatch_plan, get_renewable_energy_data
 )
 
 # 👇 新增导入
 from common.schema import StandardResponse
+
+from adapters.grid_algo import login_to_grid_system, generate_dispatch_plan
+
+
 
 app = FastAPI(
     title="Data Sensing Layer API", 
@@ -59,8 +63,8 @@ def api_renewable():
 # 2. 内部感知与算法 API
 # ==========================================
 @app.get("/api/v1/grid/sensor", response_model=StandardResponse)
-def api_sensor(substation_id: str):
-    raw = get_sensor_alarm(substation_id)
+def api_sensor():
+    raw = get_sensor_alarm()
     return StandardResponse(
         status=raw.get("status", "error"),
         code=200,
@@ -70,8 +74,8 @@ def api_sensor(substation_id: str):
     )
 
 @app.get("/api/v1/grid/topology", response_model=StandardResponse)
-def api_topology(substation_id: str):
-    raw = run_topology_identification(substation_id)
+def api_topology():
+    raw = run_topology_identification()
     return StandardResponse(
         status=raw.get("status", "error"),
         code=200,
@@ -81,8 +85,8 @@ def api_topology(substation_id: str):
     )
 
 @app.get("/api/v1/grid/fault-location", response_model=StandardResponse)
-def api_fault_location(substation_id: str):
-    raw = run_fault_location(substation_id)
+def api_fault_location():
+    raw = run_fault_location()
     return StandardResponse(
         status=raw.get("status", "error"),
         code=200,
@@ -114,5 +118,10 @@ def api_dispatch_plan():
     )
 
 if __name__ == "__main__":
-    print("🚀 正在启动 L1 数据感知层统一接口网关...")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    # 1. 系统启动时，输入你 auth_user 表里有效的 Django 账号密码
+    is_logged_in = login_to_grid_system("Starture", "DianAIDigital2026")
+    if is_logged_in:
+        print("🚀 正在启动 L1 数据感知层统一接口网关...")
+        uvicorn.run(app, host="127.0.0.1", port=8000)
+    else:
+        print("login failed")

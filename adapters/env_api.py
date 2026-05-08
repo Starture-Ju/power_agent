@@ -12,8 +12,6 @@ from datetime import datetime
 
 def get_weather_data(location: str) -> dict:
     """公共平台：气象平台API (真实接入和风天气 - 带健壮的错误处理)"""
-
-
     #身份认证环节,抛弃api_key(官方将于2027-01-01限制使用)
     private_key = os.getenv("QWEATHER_KEY")
     if not private_key:
@@ -279,13 +277,3 @@ def get_traffic_data(origin: str, destination: str) -> dict:
             "meta": base_meta
         }
 
-def get_renewable_energy_data() -> dict:
-    """外部数据：新能源出力数据 (模拟)"""
-    return {
-        "status": "success",
-        "data": {
-            "wind_power_output_mw": 120,
-            "solar_power_output_mw": 45,
-            "grid_stability_impact": "low"
-        }
-    }
