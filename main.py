@@ -2,6 +2,7 @@ import os
 import sys
 import requests
 from typing import List, Dict, Any
+from pypinyin import lazy_pinyin
 
 from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
@@ -41,9 +42,11 @@ llm = ChatOpenAI(
 @tool
 def get_weather(location: str) -> str:
     """查询指定城市的实时天气和气象预警。"""
-    print(f"📡 [Agent -> L1] 请求天气数据: {location}")
+    # 如果输入包含中文，则转换为拼音
+    pinyin_location = "".join(lazy_pinyin(location))
+    print(f"📡 [Agent -> L1] 请求天气数据: {location} (拼音: {pinyin_location})")
     try:
-        response = requests.get(f"{GATEWAY_URL}/env/weather", params={"location": location}, timeout=5)
+        response = requests.get(f"{GATEWAY_URL}/env/weather", params={"location": pinyin_location}, timeout=5)
         return str(response.json().get("data", "未获取到有效天气数据"))
     except Exception as e:
         return f"天气接口访问失败: {str(e)}"
